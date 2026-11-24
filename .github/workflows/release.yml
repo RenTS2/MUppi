@@ -1,0 +1,60 @@
+name: Build e Release
+
+on:
+  push:
+    tags: ["v*"]          # ex.: git tag v1.0.0 && git push --tags
+  workflow_dispatch:       # ou rode manualmente na aba Actions
+
+permissions:
+  contents: write
+
+env:
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependências
+        run: python -m pip install -r requirements.txt pyinstaller
+
+      - name: Testes do backend
+        run: python tests/test_backend.py
+
+      - name: Gerar MUppi.exe
+        run: >
+          pyinstaller --noconsole --onefile --name MUppi --icon assets/muppi.ico
+          --add-data "muppi/ui;muppi/ui" --add-data "assets;assets"
+          --collect-submodules winrt --collect-submodules youtube_transcript_api
+          run_muppi.py
+
+      - name: Definir versão
+        id: v
+        shell: pwsh
+        run: |
+          $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.0.0-dev' }
+          "versao=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Gerar instalador (Inno Setup)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.v.outputs.versao }}" installer\muppi.iss
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MUppi-Setup
+          path: installer/Output/*.exe
+
+      - name: Publicar release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: installer/Output/*.exe
+          generate_release_notes: true
