@@ -4,15 +4,15 @@
 
 #define AppName "MUppi"
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.0.1"
 #endif
 
 [Setup]
 AppId={{B7A1C3E2-5D4F-4C8A-9E21-6F0D3A7B91C4}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppPublisher=MUppi
-AppComments=Criado com a ajuda do Claude (Anthropic), em modo vibe coding.
+AppPublisher=Filippe Oliveira
+AppComments=Criado por Filippe Oliveira com a ajuda do Claude (Anthropic), em modo vibe coding.
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes

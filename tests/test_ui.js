@@ -41,6 +41,19 @@ const limpo = h => !/undefined|NaN|\[object|null</.test(h);
   run('agora = {ativo: true, faixa_id: 99, tocando: true, pos: 25, dur: 200, ts: Date.now() / 1000}; K.atraso = 0; sincronizarKaraoke(true)'); ok(run('K.seguindo') === false, 'tocando outra faixa: karaokê vira leitura estática');
   run('pintarKaraoke()'); ok(true, 'renderização das linhas sem erro');
 
+  // v1.0.1: origem da letra, correção manual, visualizador, créditos
+  ok(run('K.origem && K.origem.artista') === 'Banda 0' && run('K.conf') === 'alta' && run('K.fonteTrad').startsWith('Google'), 'karaokê guarda a origem da letra, a confiança e a fonte da tradução');
+  run('atualizarRodapeKaraoke(); pintarFerrKaraoke();'); ok(true, 'rodapé com a origem da letra e barra com "Letra errada?" montam sem erro');
+  await run('modalLetras(1)'); ok(true, 'lista de letras alternativas monta sem erro');
+  await run('abrirKaraoke(1, true)'); ok(run('K.linhas.length') === 12, '"Buscar de novo" recarrega a letra');
+  const cfg = await run('pgConfig()');
+  ok(cfg.includes('Visualizador de som') && cfg.includes('overlay_viz_modo') && cfg.includes('overlay_viz_cor') && cfg.includes('Cor da capa'), 'Configurações: visualizador (fonte e cor)');
+  ok(cfg.includes('Captura de áudio indisponível') && cfg.includes('animação simulada'), 'avisa quando a captura de áudio não funciona e usa a animação simulada');
+  ok(cfg.includes('nada é gravado, salvo ou enviado'), 'explica que o áudio não é gravado nem enviado');
+  ok(cfg.includes('overlay_letra_estimada') && cfg.includes('ia_traducao') && cfg.includes('letras-limpar'), 'Configurações: letras estimadas, tradução por IA e limpar cache de letras');
+  ok(cfg.includes('Filippe Oliveira') && cfg.includes('1.0.1') && cfg.includes('vibe coding'), 'Sobre: versão 1.0.1 e crédito a Filippe Oliveira com o Claude');
+  ok(!cfg.includes('sk-segredo-123') && limpo(cfg), 'configurações sem vazar a chave e sem undefined');
+
   // utilidades
   const c = run(`comboDoEvento({ctrlKey:true, altKey:true, shiftKey:false, metaKey:false, code:'KeyM'})`); ok(c.mods.join('+') === 'Ctrl+Alt' && c.t === 'M', 'captura de atalho: Ctrl+Alt+M');
   ok(run(`comboDoEvento({ctrlKey:true, code:'ArrowLeft'})`).t === 'Left' && run(`comboDoEvento({ctrlKey:true, code:'F5'})`).t === 'F5' && run(`comboDoEvento({ctrlKey:true, code:'NumpadAdd'})`).t === null, 'captura de teclas especiais e rejeição de teclas sem suporte');

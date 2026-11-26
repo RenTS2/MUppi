@@ -4,7 +4,7 @@ import os
 import re
 import sys
 
-VERSAO = "1.0.0"
+VERSAO = "1.0.1"
 RAIZ = getattr(sys, "_MEIPASS", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 APPS_MUSICA = ("spotify", "deezer", "tidal", "itunes", "applemusic", "zunemusic",

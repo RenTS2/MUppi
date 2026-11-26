@@ -1,4 +1,4 @@
-"""Overlay 'tocando agora' do MUppi (Tkinter): capa redonda girando, letra sincronizada e tradução."""
+"""Overlay 'tocando agora' do MUppi (Tkinter): capa redonda girando, visualizador, letra sincronizada e tradução."""
 import bisect
 import ctypes
 import os
@@ -6,10 +6,14 @@ import queue
 import time
 import tkinter as tk
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageTk
+
+from . import visualizer as viz
 
 PRESETS = ["topo-direita", "topo-esquerda", "baixo-esquerda", "baixo-direita", "topo-centro", "baixo-centro"]
-LARGURA, MARGEM, TAM_CAPA, QUADROS = 380, 24, 64, 36
+LARGURA, MARGEM, TAM_CAPA = 380, 24, 64
+VEL_GIRO, PASSO_GIRO = 60.0, 2        # graus por segundo; graus entre um quadro e outro (180 quadros)
+VIZ_ALTURA = 58
 SEGUNDOS_VISIVEL = 6
 FONTE = "Segoe UI"
 COR_FUNDO, COR_CAPA_VAZIA = "#14141c", "#262634"
@@ -49,18 +53,45 @@ def montar_base(caminho=None, tam=TAM_CAPA, ss=2):
     return base
 
 
-def montar_quadros(base, tam=TAM_CAPA, n=QUADROS):
-    passo = 360 / n
-    return [ImageTk.PhotoImage(base.rotate(-i * passo, resample=Image.BICUBIC).resize((tam, tam), Image.LANCZOS))
-            for i in range(n)]
+def montar_brilho(big):
+    """Reflexo de vinil, FIXO (não gira junto com a capa): é isso que dá a sensação de movimento."""
+    g = Image.new("RGBA", (big, big), (0, 0, 0, 0))
+    d = ImageDraw.Draw(g)
+    caixa = (int(big * .04), int(big * .04), int(big * .96), int(big * .96))
+    d.pieslice(caixa, 205, 255, fill=(255, 255, 255, 72))
+    d.pieslice(caixa, 25, 70, fill=(255, 255, 255, 28))
+    g = g.filter(ImageFilter.GaussianBlur(big * 0.035))
+    m = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(m).ellipse((0, 0, big - 1, big - 1), fill=255)
+    g.putalpha(ImageChops.multiply(g.getchannel("A"), m))
+    return g
+
+
+class CapaGiratoria:
+    """Capa circular que gira de verdade: quadros de 2 graus gerados sob demanda (sem travada na troca de música)."""
+
+    def __init__(self, caminho=None, tam=TAM_CAPA, ss=2, fabrica=None):
+        self.tam, self.fabrica = tam, fabrica or ImageTk.PhotoImage
+        self.base = montar_base(caminho, tam, ss)
+        self.brilho = montar_brilho(self.base.size[0])
+        self.n, self.cache = 360 // PASSO_GIRO, {}
+
+    def quadro(self, idx):
+        f = self.cache.get(idx)
+        if f is None:
+            rot = self.base.rotate(-idx * PASSO_GIRO, resample=Image.BICUBIC)
+            rot = Image.alpha_composite(rot, self.brilho)
+            f = self.cache[idx] = self.fabrica(rot.resize((self.tam, self.tam), Image.LANCZOS))
+        return f
 
 
 class Overlay:
-    def __init__(self, root, ajustes, rastreador, letras, fila_cmd, fila_controle, pasta_capas, abrir_janela, encerrar):
+    def __init__(self, root, ajustes, rastreador, letras, fila_cmd, fila_controle, pasta_capas, abrir_janela, encerrar, analisador=None):
         self.root, self.aj, self.ras, self.letras = root, ajustes, rastreador, letras
         self.fila_cmd, self.fila_controle, self.pasta_capas = fila_cmd, fila_controle, pasta_capas
         self.abrir_janela, self.encerrar = abrir_janela, encerrar
         self.fila_letras = queue.Queue()
+        self.analisador, self.sim = analisador, viz.Simulador()
 
         # estado
         self.snap, self.musica, self.faixa_capa = {"ativo": False}, None, None
@@ -69,9 +100,11 @@ class Overlay:
         self.atraso, self.t_troca, self.letra_pedida, self.traducao_pedida = 0.0, 0.0, False, False
         self.alt_orig = self.alt_trad = 1
         self._estado_quadro = None
-        self.frames, self.frame_i, self.base_placeholder = [], 0, None
+        self.capa_g, self.frame_i, self.ang, self.t_anim, self.cor_capa = None, -1, 0.0, 0.0, None
+        self.viz_r, self.viz_foto, self.viz_na_tela, self._viz_zerado, self._id_anim = None, None, False, True, None
+        self.est_on, self.viz_on, self.viz_modo, self.viz_cor = False, False, 'real', 'capa'
         self.visivel = self.oculto_manual = self.modo_mover = False
-        self.timer_esconder = self.timer_aviso = self._id_tick = self._id_giro = None
+        self.timer_esconder = self.timer_aviso = self._id_tick = None
         self._ult_px, self._ult_tempo, self._dx, self._dy, self._ver = -1, "", 0, 0, -1
         self.pos = {"preset": "topo-direita"}
 
@@ -123,11 +156,13 @@ class Overlay:
         self.lbl_artista = tk.Label(textos, bg=COR_FUNDO, fg=COR_ARTISTA, font=(FONTE, 10), anchor="w")
         self.lbl_artista.pack(fill="x")
 
+        self.corpo = corpo
         self.larg_barra = LARGURA - 5 - 20
         self.canvas = tk.Canvas(corpo, width=self.larg_barra, height=4, bg=COR_TRILHO, highlightthickness=0)
         self.canvas.pack(pady=(8, 0))
         self.preench = self.canvas.create_rectangle(0, 0, 0, 4, fill=COR_DESTAQUE, width=0)
 
+        self.lbl_viz = tk.Label(corpo, bg=COR_FUNDO, bd=0)
         self.quadro_letra = tk.Frame(corpo, bg=COR_FUNDO)
         w = self.larg_barra
         self.lbl_orig = tk.Label(self.quadro_letra, bg=COR_FUNDO, fg=COR_TITULO, font=(FONTE, 11, "bold"),
@@ -208,6 +243,14 @@ class Overlay:
         self.opac = a.get("overlay_opacidade") / 100
         self.letra_on, self.trad_on = a.get("overlay_letra"), a.get("overlay_traducao")
         self.esconder_pausado, self.girar = a.get("overlay_esconder_pausado"), a.get("overlay_girar")
+        est_antes = self.est_on
+        self.est_on = a.get("overlay_letra_estimada")
+        self.viz_on = bool(a.get("overlay_viz")) and viz.np is not None
+        self.viz_modo, self.viz_cor = a.get("overlay_viz_modo"), a.get("overlay_viz_cor")
+        self._aplicar_viz_layout()
+        if est_antes != self.est_on and self.musica is not None:   # mudou a regra das letras estimadas: recarrega
+            self.letra_pedida = self.traducao_pedida = False
+            self._definir_letra(None)
         if not self.modo_mover:
             self.pos = a.get("overlay_pos")
             self._posicionar()
@@ -222,6 +265,22 @@ class Overlay:
         self._avaliar_visibilidade()
         self._pedir_letra_se_preciso()
         self._garantir_traducao()
+
+    def _aplicar_viz_layout(self):
+        if self.viz_on and not self.viz_na_tela:
+            if self.viz_r is None:
+                self.viz_r = viz.Renderizador(self.larg_barra, VIZ_ALTURA)
+                self.viz_foto = ImageTk.PhotoImage(self.viz_r.quadro([0.0] * viz.BARRAS))
+                self.lbl_viz.config(image=self.viz_foto)
+            self.lbl_viz.pack(after=self.canvas, pady=(6, 0))
+            self.viz_na_tela = True
+            self._reposicionar()
+        elif not self.viz_on and self.viz_na_tela:
+            self.lbl_viz.pack_forget()
+            self.viz_na_tela = False
+            self._reposicionar()
+        if self.viz_r is not None:
+            self.viz_r.set_cor(viz.CORES.get(self.viz_cor) or self.cor_capa or viz.CORES["ambar"])
 
     def _salvar(self, chave, valor):
         self.aj.set(chave, valor)
@@ -239,7 +298,9 @@ class Overlay:
             self.root.attributes("-alpha", self.opac if alvo else 0.0)
             if alvo:
                 self._agendar_tick(20)
-        self._verificar_giro()
+        if self.analisador is not None and not (self.visivel and self.snap.get("tocando") and self.viz_on and self.viz_modo == "real"):
+            self.analisador.desligar()                       # sem ninguém olhando, nem captura o áudio
+        self._garantir_anim()
 
     def _esconder_depois(self):
         self.timer_esconder = None
@@ -251,24 +312,54 @@ class Overlay:
         if caminho and not os.path.isfile(caminho):
             caminho = None
         try:
-            self.frames = montar_quadros(montar_base(caminho))
+            self.capa_g = CapaGiratoria(caminho)
+            self.cor_capa = viz.cor_dominante(caminho) if caminho else None
         except Exception:
-            self.frames = []
-        self.frame_i = 0
-        if self.frames:
-            self.lbl_capa.config(image=self.frames[0])
-        self._verificar_giro()
+            self.capa_g, self.cor_capa = None, None
+        self.frame_i = -1
+        if self.capa_g:
+            self.lbl_capa.config(image=self.capa_g.quadro(0))
+        if self.viz_r is not None:
+            self.viz_r.set_cor(viz.CORES.get(self.viz_cor) or self.cor_capa or viz.CORES["ambar"])
+        self._garantir_anim()
 
-    def _verificar_giro(self):
-        if self.frames and self.visivel and self.snap.get("tocando") and self.girar and not self._id_giro:
-            self._id_giro = self.root.after(160, self._girar)
+    # ------------------------------ animação (capa + visualizador num só relógio) ------------------------------
+    def _niveis_viz(self, tocando):
+        if self.viz_modo == "real" and self.analisador is not None:
+            self.analisador.ligar()
+            if not self.analisador.estado.get("erro"):
+                return self.analisador.ler()
+        return self.sim.ler(tocando)             # sem captura de áudio: animação simulada
 
-    def _girar(self):
-        self._id_giro = None
-        if self.frames and self.visivel and self.snap.get("tocando") and self.girar:
-            self.frame_i = (self.frame_i + 1) % len(self.frames)
-            self.lbl_capa.config(image=self.frames[self.frame_i])
-            self._id_giro = self.root.after(160, self._girar)
+    def _garantir_anim(self):
+        if self._id_anim is None and self.visivel and (self.snap.get("tocando") or (self.viz_on and not self._viz_zerado)):
+            self.t_anim = time.monotonic()
+            self._id_anim = self.root.after(15, self._anim)
+
+    def _anim(self):
+        self._id_anim = None
+        if not self.visivel:
+            return
+        tocando = bool(self.snap.get("tocando"))
+        agora = time.monotonic()
+        dt, self.t_anim = min(0.25, agora - self.t_anim), agora
+        gira = self.capa_g is not None and tocando and self.girar
+        if gira:                                              # ângulo pelo relógio: fluido mesmo se um quadro atrasar
+            self.ang = (self.ang + VEL_GIRO * dt) % 360
+            idx = int(self.ang // PASSO_GIRO) % self.capa_g.n
+            if idx != self.frame_i:
+                self.frame_i = idx
+                self.lbl_capa.config(image=self.capa_g.quadro(idx))
+        desenha = False
+        if self.viz_on and self.viz_r is not None:
+            niveis = self._niveis_viz(tocando)
+            parado = not tocando and max(niveis) <= 0.02
+            if not (parado and self._viz_zerado):
+                self.viz_foto.paste(self.viz_r.quadro(niveis))
+                self._viz_zerado = parado
+            desenha = tocando or not self._viz_zerado
+        if gira or desenha:
+            self._id_anim = self.root.after(33 if self.viz_on else 50, self._anim)
 
     # ------------------------------ avisos ------------------------------
     def _texto_topo(self):
@@ -314,6 +405,8 @@ class Overlay:
         self._reposicionar()
 
     def _definir_letra(self, pacote):
+        if pacote and pacote.get("tipo") == "estimada" and not self.est_on:
+            pacote = None                    # sincronia estimada parece letra errada: só mostra se o usuário pedir
         if pacote:
             self.linhas, self.traducao = pacote["linhas"], pacote.get("traducao")
             self.tipo_letra, self.fonte_letra = pacote.get("tipo", "sync"), pacote.get("fonte", "")
@@ -401,6 +494,9 @@ class Overlay:
             self.encerrar()
         elif cmd == "janela":
             self.abrir_janela()
+        elif cmd == "recarregar_letra":              # o usuário trocou a letra no karaokê
+            self.letra_pedida = self.traducao_pedida = False
+            self._definir_letra(None)
         elif cmd in ("pausar", "proxima", "anterior"):
             self.fila_controle.put((cmd, None))
         elif cmd == "alternar":

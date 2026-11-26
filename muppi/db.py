@@ -182,6 +182,8 @@ PADROES = {
     "overlay_ativo": True, "overlay_modo": "sempre", "overlay_pos": {"preset": "topo-direita"},
     "overlay_opacidade": 90, "overlay_letra": True, "overlay_traducao": True,
     "overlay_esconder_pausado": True, "overlay_capa": True, "overlay_girar": True,
+    "overlay_viz": True, "overlay_viz_modo": "real", "overlay_viz_cor": "capa", "overlay_letra_estimada": False,
+    "ia_traducao": True,
     "atalhos": ATALHOS_PADRAO,
 }
 

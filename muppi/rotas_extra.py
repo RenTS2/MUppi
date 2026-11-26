@@ -13,13 +13,16 @@ from .util import VERSAO, ErroApi, pode_ser_youtube
 
 PRESETS = ["topo-direita", "topo-esquerda", "baixo-esquerda", "baixo-direita", "topo-centro", "baixo-centro"]
 BOOLS = ("registrar_videos", "incerto_conta", "ia_online", "ia_claude", "overlay_ativo", "overlay_letra",
-         "overlay_traducao", "overlay_esconder_pausado", "overlay_capa", "overlay_girar")
+         "overlay_traducao", "overlay_esconder_pausado", "overlay_capa", "overlay_girar", "overlay_viz",
+         "overlay_letra_estimada", "ia_traducao")
 
 
 # ------------------------------ ajustes ------------------------------
 def _config():
     d = CTX.ajustes.publicos()
-    d.update({"pasta": CTX.pasta, "versao": VERSAO, "presets": PRESETS})
+    an = getattr(CTX, "analisador", None)
+    d.update({"pasta": CTX.pasta, "versao": VERSAO, "presets": PRESETS,
+              "viz_estado": dict(an.estado) if an else {"ok": False, "erro": "indisponível"}})
     return d
 
 
@@ -41,6 +44,14 @@ def api_config_set(query, corpo):
         elif k == "tema":
             if v not in ("auto", "escuro", "claro"):
                 raise ErroApi("Tema inválido.")
+            aj.set(k, v)
+        elif k == "overlay_viz_modo":
+            if v not in ("real", "simulado"):
+                raise ErroApi("Modo do visualizador inválido.")
+            aj.set(k, v)
+        elif k == "overlay_viz_cor":
+            if v not in ("capa", "ambar", "verde", "ciano", "rosa"):
+                raise ErroApi("Cor inválida.")
             aj.set(k, v)
         elif k == "overlay_modo":
             if v not in ("sempre", "ao-trocar"):
@@ -104,17 +115,63 @@ def api_overlay_cmd(query, corpo):
 
 
 # --------------------------- karaokê e categorias ---------------------------
-@rota("GET", r"faixa/(\d+)/letra")
-def api_letra(query, corpo, fid):
+def _faixa_letra(fid):
     f = CTX.banco.um("SELECT titulo, artista, duracao, app FROM faixas WHERE id=?", (int(fid),))
     if not f:
         raise ErroApi("Faixa não encontrada.", 404)
+    return f
+
+
+@rota("GET", r"faixa/(\d+)/letra")
+def api_letra(query, corpo, fid):
+    f = _faixa_letra(fid)
+    refazer = _q1(query, "refazer") == "1"
     pacote = lyrics.obter_sync(f["titulo"], f["artista"], f["duracao"] or 0, pode_ser_youtube(f["app"]),
-                               _q1(query, "traduzir", "1") == "1")
+                               _q1(query, "traduzir", "1") == "1", ignorar_cache=refazer)
+    if refazer:
+        CTX.cmd.put("recarregar_letra")
     if not pacote:
         return {"linhas": []}
     return {"linhas": [[t, x] for t, x in pacote["linhas"]], "traducao": pacote.get("traducao"),
-            "tipo": pacote.get("tipo", "sync"), "fonte": pacote.get("fonte", "")}
+            "tipo": pacote.get("tipo", "sync"), "fonte": pacote.get("fonte", ""), "origem": pacote.get("origem"),
+            "confianca": pacote.get("confianca", "alta"), "fonte_traducao": pacote.get("fonte_traducao", "")}
+
+
+@rota("GET", r"faixa/(\d+)/letras/candidatas")
+def api_letras_candidatas(query, corpo, fid):
+    f = _faixa_letra(fid)
+    try:
+        return lyrics.candidatas_para_ui(f["titulo"], f["artista"], f["duracao"] or 0, pode_ser_youtube(f["app"]))
+    except Exception:
+        return []
+
+
+@rota("POST", r"faixa/(\d+)/letras/escolher")
+def api_letras_escolher(query, corpo, fid):
+    f = _faixa_letra(fid)
+    try:
+        lyrics.escolher_letra(f["titulo"], f["artista"], f["duracao"] or 0, _int(corpo.get("lrclib_id"), "lrclib_id"))
+    except ValueError as e:
+        raise ErroApi(str(e))
+    except ErroApi:
+        raise
+    except Exception:
+        raise ErroApi("Não consegui baixar essa letra agora. Verifique a internet e tente de novo.")
+    CTX.cmd.put("recarregar_letra")
+    return {"ok": True}
+
+
+@rota("POST", r"faixa/(\d+)/letras/sem")
+def api_letras_sem(query, corpo, fid):
+    f = _faixa_letra(fid)
+    lyrics.marcar_sem_letra(f["titulo"], f["artista"])
+    CTX.cmd.put("recarregar_letra")
+    return {"ok": True}
+
+
+@rota("POST", r"letras/limpar")
+def api_letras_limpar(query, corpo):
+    return {"removidas": lyrics.limpar_cache(manter_manuais=bool(corpo.get("manter_manuais", True)))}
 
 
 @rota("POST", r"faixa/categoria")
@@ -211,4 +268,4 @@ def api_ia_estado(query, corpo):
 
 @rota("GET", r"sobre")
 def api_sobre(query, corpo):
-    return {"versao": VERSAO, "creditos": "Criado com a ajuda do Claude (Anthropic), em modo vibe coding."}
+    return {"versao": VERSAO, "creditos": "Criado por Filippe Oliveira com a ajuda do Claude (Anthropic), em modo vibe coding."}

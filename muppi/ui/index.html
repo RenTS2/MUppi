@@ -777,18 +777,19 @@ async function pgParaVoce() {
 }
 
 /* ----- karaokê ----- */
-const K = {aberto: false, id: null, linhas: [], trad: null, tipo: '', fonte: '', atraso: 0, seguindo: false, mostrarTrad: true, idx: -2, timer: null};
+const K = {aberto: false, id: null, linhas: [], trad: null, tipo: '', fonte: '', origem: null, conf: '', fonteTrad: '', atraso: 0, seguindo: false, mostrarTrad: true, idx: -2, timer: null};
 function fecharKaraoke() { $('#karaoke')?.remove(); clearInterval(K.timer); K.aberto = false; }
 function pintarFerrKaraoke() {
   const el = $('#k-ferr'); if (!el) return;
   el.innerHTML = `${K.trad ? `<button class="btn peq" data-a="k-trad">${K.mostrarTrad ? 'Ocultar tradução' : 'Mostrar tradução'}</button>` : ''}
     ${K.linhas.length ? `<button class="btn peq" data-a="k-atrasar" title="Se a letra estiver adiantada">−0,5 s</button><span class="k-off">${K.atraso.toFixed(1)} s</span><button class="btn peq" data-a="k-adiantar" title="Se a letra estiver atrasada">+0,5 s</button>` : ''}
+    <button class="btn peq" data-a="k-trocar" title="Ver outras letras ou dizer que esta música não tem letra">${K.linhas.length ? 'Letra errada?' : 'Procurar letra'}</button>
     <button class="ic" data-a="k-fechar" title="Fechar (Esc)" aria-label="Fechar">${ic('x')}</button>`;
 }
 function pintarKaraoke() {
   const corpo = $('#k-corpo'); if (!corpo) return;
   if (!K.linhas.length) {
-    corpo.innerHTML = '<p class="k-msg"><b>Não encontrei letra para esta música</b>Instrumentais, remixes e lançamentos muito novos nem sempre têm letra sincronizada.</p>';
+    corpo.innerHTML = '<p class="k-msg"><b>Não encontrei uma letra confiável para esta música</b>Para não mostrar a letra errada, o MUppi só usa resultados que batem com o título, o artista e a duração. Instrumentais, remixes e lançamentos novos nem sempre têm.<br><br><button class="btn" data-a="k-trocar">Procurar outra letra</button></p>';
     $('#k-rod').textContent = ''; return;
   }
   corpo.innerHTML = K.linhas.map(([t, txt], i) => `<p class="k-linha" data-a="k-linha" data-t="${t}" data-i="${i}">${esc(txt) || '♪'}${K.mostrarTrad && K.trad && K.trad[i] ? `<span class="k-trad">${esc(K.trad[i])}</span>` : ''}</p>`).join('');
@@ -796,8 +797,14 @@ function pintarKaraoke() {
 }
 function atualizarRodapeKaraoke() {
   const r = $('#k-rod'); if (!r || !K.linhas.length) return;
-  r.textContent = !K.seguindo ? 'Toque esta música para acompanhar a letra em karaokê.'
-    : K.tipo === 'estimada' ? 'A sincronia desta letra é estimada. Use −0,5 s e +0,5 s para ajustar.' : 'Clique em uma linha para pular para esse trecho.';
+  const o = K.origem, partes = [];
+  if (o && o.titulo) partes.push(`Letra de “${o.titulo}”${o.artista ? ' de ' + o.artista : ''}${o.duracao ? ' (' + fmtDur(o.duracao) + ')' : ''}, via ${K.fonte || 'busca automática'}.`);
+  if (K.conf === 'manual') partes.push('Você escolheu esta letra.');
+  else if (K.conf === 'media') partes.push('Não foi possível confirmar que é exatamente esta versão.');
+  if (K.tipo === 'estimada') partes.push('A sincronia é estimada: use −0,5 s e +0,5 s para ajustar.');
+  if (K.trad) partes.push(`Tradução ${K.fonteTrad ? '(' + K.fonteTrad + ')' : 'automática'}: pode ter imprecisões.`);
+  partes.push(K.seguindo ? 'Clique em uma linha para pular para esse trecho.' : 'Toque esta música para acompanhar a letra em karaokê.');
+  r.textContent = partes.join(' ');
 }
 function sincronizarKaraoke(forcar) {
   if (!K.aberto || !K.linhas.length) return;
@@ -812,7 +819,7 @@ function sincronizarKaraoke(forcar) {
   $$('#k-corpo .k-linha').forEach((el, i) => el.classList.toggle('atual', i === idx));
   $(`#k-corpo .k-linha[data-i="${idx}"]`)?.scrollIntoView({block: 'center', behavior: 'smooth'});
 }
-async function abrirKaraoke(id) {
+async function abrirKaraoke(id, refazer = false) {
   fecharKaraoke();
   Object.assign(K, {aberto: true, id, linhas: [], trad: null, tipo: '', atraso: 0, idx: -2, seguindo: !!(agora.ativo && agora.faixa_id === id)});
   const el = document.createElement('div');
@@ -826,11 +833,34 @@ async function abrirKaraoke(id) {
     $('#k-info').innerHTML = `${capa(f, 52)}<div class="tx"><strong>${esc(f.titulo)}</strong><span>${esc(f.artista)}</span></div>`;
   } catch (e) { return fecharKaraoke(); }
   let r = {linhas: []};
-  try { r = await api(`faixa/${id}/letra?traduzir=1`); } catch (e) { /* mostra "não encontrei" */ }
+  try { r = await api(`faixa/${id}/letra?traduzir=1${refazer ? '&refazer=1' : ''}`); } catch (e) { /* mostra "não encontrei" */ }
   if (!K.aberto || K.id !== id) return;
-  Object.assign(K, {linhas: r.linhas || [], trad: r.traducao || null, tipo: r.tipo || '', fonte: r.fonte || ''});
+  Object.assign(K, {linhas: r.linhas || [], trad: r.traducao || null, tipo: r.tipo || '', fonte: r.fonte || '', origem: r.origem || null, conf: r.confianca || '', fonteTrad: r.fonte_traducao || ''});
   pintarFerrKaraoke(); pintarKaraoke();
   K.timer = setInterval(() => { if (!document.hidden) sincronizarKaraoke(false); }, 200);
+}
+
+/* ----- escolher outra letra ----- */
+async function modalLetras(id) {
+  toast('Procurando outras letras…');
+  let cands = [];
+  try { cands = await api(`faixa/${id}/letras/candidatas`); } catch (e) { return toast(e.message, true); }
+  const nota = p => p >= 76 ? 'Combina bem' : p >= 60 ? 'Pode ser esta' : 'Provavelmente outra versão';
+  abrirModal(`<h2>Escolher outra letra</h2>
+    <p class="sub">Ordenadas da que mais combina com título, artista e duração para a que menos combina. Sua escolha fica salva só neste computador.</p>
+    <div class="opcoes">${cands.length ? cands.map(c => `<button data-lr="${c.id}"><span style="min-width:0"><strong style="display:block;font-weight:600">${esc(c.titulo)}</strong><small>${esc(c.artista)}${c.album ? ', ' + esc(c.album) : ''}</small></span>
+        <small style="text-align:right;white-space:nowrap">${c.duracao ? fmtDur(c.duracao) : ''}<br>${c.atual ? 'Em uso' : nota(c.pontos)}${c.sincronizada ? '' : '<br>Sem tempos'}</small></button>`).join('')
+      : '<p class="sub" style="padding:10px 12px">Não achei alternativas para esta música.</p>'}</div>
+    <div class="acoes-modal" style="justify-content:space-between"><button class="btn" data-m="sem">Esta música não tem letra</button><span style="display:flex;gap:10px"><button class="btn" data-m="refazer">Buscar de novo</button><button class="btn" data-m="fechar">Fechar</button></span></div>`, el => {
+    el.addEventListener('click', e => {
+      const b = e.target.closest('[data-lr]');
+      if (b) { fecharModal(); toast('Baixando a letra escolhida…'); return tentar(async () => { await api(`faixa/${id}/letras/escolher`, {lrclib_id: +b.dataset.lr}); toast('Letra trocada'); abrirKaraoke(id); }); }
+      const m = e.target.closest('[data-m]')?.dataset.m;
+      if (m === 'fechar') return fecharModal();
+      if (m === 'refazer') { fecharModal(); return abrirKaraoke(id, true); }
+      if (m === 'sem') { fecharModal(); return tentar(async () => { await api(`faixa/${id}/letras/sem`, {}); toast('Ok, esta música ficará sem letra'); abrirKaraoke(id); }); }
+    });
+  });
 }
 
 /* ----- atalhos: captura de teclas ----- */
@@ -873,9 +903,19 @@ async function pgConfig() {
       <div class="linha-cfg"><label>Opacidade</label><span style="display:flex;align-items:center;gap:10px"><input type="range" min="40" max="100" step="5" value="${c.overlay_opacidade}" data-cfg="overlay_opacidade"><output id="v-opac">${c.overlay_opacidade}%</output></span></div>
       ${sw('overlay_capa', 'Mostrar a capa', c.overlay_capa)}${sw('overlay_girar', 'Capa girando enquanto a música toca', c.overlay_girar)}
       ${sw('overlay_letra', 'Mostrar a letra sincronizada', c.overlay_letra)}${sw('overlay_traducao', 'Mostrar a tradução em português', c.overlay_traducao)}
+      ${sw('overlay_letra_estimada', 'Mostrar também letras com sincronia estimada (podem parecer fora de tempo)', c.overlay_letra_estimada)}
       ${sw('overlay_esconder_pausado', 'Esconder quando a música está pausada', c.overlay_esconder_pausado)}
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px"><button class="btn" data-a="ov-cmd" data-v="mover">Mover com o mouse</button><button class="btn" data-a="ov-cmd" data-v="alternar">Esconder ou mostrar agora</button></div>
       <p class="nota" style="margin-top:8px">Em “Mover com o mouse”, arraste a janelinha e use o atalho de mover de novo para fixá-la. Se o jogo prender o cursor, troque de canto pelo atalho.</p></section>
+
+    <section><h2>Visualizador de som</h2><p>Barras que acompanham a música no overlay, no estilo dos vídeos de música eletrônica.</p>
+      ${sw('overlay_viz', 'Mostrar o visualizador no overlay', c.overlay_viz)}
+      <div class="linha-cfg"><label>Fonte do movimento</label><select data-cfg="overlay_viz_modo"><option value="real"${c.overlay_viz_modo === 'real' ? ' selected' : ''}>Real: acompanha o áudio do PC</option><option value="simulado"${c.overlay_viz_modo === 'simulado' ? ' selected' : ''}>Simulado: animação, sem captar áudio</option></select></div>
+      <div class="linha-cfg"><label>Cor</label><select data-cfg="overlay_viz_cor">${[['capa', 'Cor da capa'], ['ambar', 'Âmbar'], ['verde', 'Verde'], ['ciano', 'Ciano'], ['rosa', 'Rosa']].map(([v, r]) => `<option value="${v}"${c.overlay_viz_cor === v ? ' selected' : ''}>${r}</option>`).join('')}</select></div>
+      <p class="nota">${c.overlay_viz_modo === 'simulado' ? 'Modo simulado: nenhum áudio é captado.'
+        : c.viz_estado.erro ? 'Captura de áudio indisponível (' + esc(c.viz_estado.erro) + '). O overlay usa a animação simulada.'
+        : c.viz_estado.ok ? 'Acompanhando o som de “' + esc(c.viz_estado.dispositivo) + '”.' : 'A captura começa quando o overlay estiver visível com uma música tocando.'}
+        No modo real, o som que sai nas caixas é analisado só na memória para desenhar as barras: nada é gravado, salvo ou enviado. As barras também reagem a sons do jogo.</p></section>
 
     <section><h2>Atalhos do teclado</h2><p>Funcionam em qualquer lugar, inclusive dentro do jogo. Clique em uma combinação e pressione as novas teclas (use Ctrl, Alt ou Shift junto).</p>
       ${at.map(a => `<div class="atalho"><div><strong>${esc(a.rotulo)}</strong>${a.ok === false ? '<small class="erro">Outro programa já usa essa combinação.</small>' : ''}</div>
@@ -886,10 +926,13 @@ async function pgConfig() {
       <p>O MUppi sugere gênero e origem (Pop, Rock, asiática, ocidental...) com regras próprias e, se você permitir, consultando o Deezer pelo título e artista. Você pode corrigir qualquer categoria na Biblioteca.</p>
       ${sw('ia_online', 'Buscar categorias online (Deezer)', c.ia_online)}
       <p style="margin-top:14px">Opcional: use o Claude (Anthropic) para classificar melhor e sugerir playlists. Exige a sua própria chave de API, gera um custo pequeno na sua conta e envia à Anthropic os títulos e canais das músicas.</p>
-      ${sw('ia_claude', 'Usar o Claude', c.ia_claude)}
+      ${sw('ia_claude', 'Usar o Claude', c.ia_claude)}${sw('ia_traducao', 'Usar o Claude também para traduzir as letras (tradução melhor que a do Google)', c.ia_traducao)}
       <div class="linha-cfg"><input type="password" id="cfg-chave" autocomplete="off" placeholder="${c.claude_chave_definida ? 'Chave salva. Cole outra para trocar' : 'Cole sua chave da API'}"><button class="btn peq" data-a="salvar-chave">Salvar</button>${c.claude_chave_definida ? '<button class="btn peq perigo" data-a="remover-chave">Remover</button>' : ''}</div>
       <div class="linha-cfg"><label>Modelo</label><input type="text" data-cfg="claude_modelo" value="${esc(c.claude_modelo)}" style="max-width:220px"></div>
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px"><button class="btn" data-a="ia-analisar">Analisar minha biblioteca agora</button><span class="nota">${plural(ia.fila, 'música', 'músicas')} na fila.${ia.erro ? ' Último erro: ' + esc(ia.erro) : ''}</span></div></section>
+
+    <section><h2>Letras</h2><p>Para não mostrar a letra errada, o MUppi só aceita um resultado quando título, artista e duração batem. Se não tiver certeza, prefere não mostrar nada. Quando uma letra estiver errada, use <strong>Letra errada?</strong> no karaokê e escolha a certa: a escolha fica salva só neste computador.</p>
+      <button class="btn" data-a="letras-limpar">Limpar o cache de letras</button> <span class="nota">As escolhas feitas por você são mantidas.</span></section>
 
     <section><h2>O que conta como reprodução</h2><p>Só entra na contagem quem foi ouvido por pelo menos este tempo. O tempo ouvido continua somando mesmo abaixo disso.</p>
       <div class="linha-cfg"><label>Segundos ouvidos</label><input type="number" min="5" max="600" value="${c.min_segundos}" data-cfg="min_segundos" style="width:100px"></div>
@@ -1084,6 +1127,8 @@ document.addEventListener('click', async e => {
         return toast('Arquivo salvo na pasta Downloads');
       }
       case 'letra': return abrirKaraoke(id);
+      case 'k-trocar': return modalLetras(K.id);
+      case 'letras-limpar': { const r = await api('letras/limpar', {manter_manuais: true}); return toast(`${plural(r.removidas, 'letra removida', 'letras removidas')} do cache`); }
       case 'k-fechar': return fecharKaraoke();
       case 'k-trad': K.mostrarTrad = !K.mostrarTrad; pintarKaraoke(); return pintarFerrKaraoke();
       case 'k-adiantar': case 'k-atrasar':

@@ -18,6 +18,7 @@ from .db import Ajustes, Banco, backup_auto
 from .hotkeys import Atalhos
 from .server import CTX, Handler
 from .tracker import Rastreador
+from .visualizer import Analisador
 from .util import VERSAO, log
 from .winmedia import thread_leitora
 
@@ -98,6 +99,10 @@ def main():
     except Exception as e:
         log("backup automático falhou:", e)
     lyrics.configurar(os.path.join(pasta, "letras"))
+    # O Claude só traduz letras se o usuário ligou a IA, a tradução por IA e cadastrou a própria chave.
+    lyrics.CLAUDE_CFG = lambda: ((ajustes.get("claude_chave"), ajustes.get("claude_modelo"))
+                                 if (ajustes.get("ia_claude") and ajustes.get("ia_traducao") and ajustes.get("claude_chave")) else None)
+    analisador = Analisador()
 
     fila_controle, fila_cmd = queue.Queue(), queue.Queue()
     enriq = Enriquecedor(banco, ajustes)
@@ -121,7 +126,7 @@ def main():
 
     atalhos = Atalhos(ajustes, fila_cmd)
     CTX.banco, CTX.rastreador, CTX.fila, CTX.cmd = banco, rastreador, fila_controle, fila_cmd
-    CTX.ajustes, CTX.enriq, CTX.atalhos = ajustes, enriq, atalhos
+    CTX.ajustes, CTX.enriq, CTX.atalhos, CTX.analisador = ajustes, enriq, atalhos, analisador
     CTX.token, CTX.porta, CTX.pasta, CTX.encerrar = token, porta, pasta, encerrar
     CTX.abrir_janela = lambda: abrir_janela(url)
 
@@ -141,7 +146,7 @@ def main():
         from .overlay import Overlay
         root = tk.Tk()
         Overlay(root, ajustes, rastreador, lyrics.Servico(), fila_cmd, fila_controle,
-                os.path.join(pasta, "capas"), CTX.abrir_janela, encerrar)
+                os.path.join(pasta, "capas"), CTX.abrir_janela, encerrar, analisador)
         root.mainloop()
     except Exception as e:
         log("overlay indisponível:", e)

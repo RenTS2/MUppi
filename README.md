@@ -5,7 +5,7 @@
 Sua biblioteca musical pessoal para Windows, com um overlay bonito por cima dos jogos.
 O MUppi observa o que toca no seu PC (YouTube no navegador, Spotify e outros), guarda tudo **no seu computador** e mostra estatísticas, letras sincronizadas e playlists.
 
-> **Feito com ajuda do [Claude](https://claude.ai) (Anthropic), em modo *vibe coding*.** Veja o aviso na seção [Créditos](#créditos).
+> **Criado por Filippe Oliveira com a ajuda do [Claude](https://claude.ai) (Anthropic), em modo *vibe coding*.** Veja a seção [Créditos](#créditos).
 
 ## Instalação
 
@@ -22,8 +22,8 @@ O MUppi observa o que toca no seu PC (YouTube no navegador, Spotify e outros), g
 - **Categorias**: gênero (Pop, Rock, Lo-fi...) e origem (Ocidental, Asiática, Brasileira...), com filtros. Você pode trocar a categoria de qualquer música.
 - **Playlists** salvas no seu PC, com exportação/importação em arquivo. **Sugestões de playlists** geradas a partir dos seus hábitos.
 - **Resumo e insights semanais**, por exemplo: *"Esta semana você ouviu 38 min a mais de Rock do que de Pop, em comparação com a semana passada."*
-- **Karaokê**: clique em uma música para ver a letra sincronizada (com tradução para português quando existir).
-- **Overlay**: janelinha com capa redonda que gira, letra sincronizada e tradução, por cima de jogos em modo janela ou janela sem bordas.
+- **Karaokê**: clique em uma música para ver a letra sincronizada (com tradução para português quando existir). Se a letra estiver errada, use **Letra errada?** e escolha a certa: a escolha fica salva só no seu PC.
+- **Overlay**: janelinha com capa redonda que gira de forma fluida, **visualizador de som** (barras que acompanham a música, como nos vídeos de música eletrônica), letra sincronizada e tradução, por cima de jogos em modo janela ou janela sem bordas.
 - **Controles clicáveis** de pausar, próxima, anterior e avançar na faixa.
 - **Atalhos globais configuráveis**, tema claro/escuro/automático e backup automático diário.
 
@@ -33,12 +33,13 @@ Tudo fica em `%APPDATA%\MUppi` (banco SQLite, capas, cache de letras e backups).
 
 | Recurso | Serviço | Observação |
 |---|---|---|
-| Letras sincronizadas | [LRCLIB](https://lrclib.net), legendas do YouTube, lyrics.ovh | Letras pertencem aos seus detentores; o app só guarda um cache local |
+| Letras sincronizadas | [LRCLIB](https://lrclib.net), legendas do YouTube, lyrics.ovh | Só aceita um resultado quando título, artista e duração batem. Letras pertencem aos seus detentores; o app só guarda um cache local |
+| Visualizador (modo real) | Nenhum | O som que sai nas caixas é analisado **só na memória** para desenhar as barras. Nada é gravado, salvo ou enviado. Dá para usar o modo simulado, que não capta áudio |
 | Tradução | Legendas traduzidas do YouTube ou endpoint não oficial do Google Tradutor | Pode mudar ou limitar sem aviso |
 | Categorias | [Deezer](https://developers.deezer.com) (opcional, desligável) | Sem chave de API |
 | IA opcional | API do Claude (Anthropic) | **Desligada por padrão.** Exige sua própria chave, gera custo e envia títulos e canais |
 
-Os insights semanais e as sugestões locais são calculados no seu PC, sem IA externa.
+Os insights semanais e as sugestões locais são calculados no seu PC, sem IA externa. **Nada é salvo em nuvem**: biblioteca, playlists, histórico, letras e escolhas ficam apenas neste computador.
 
 ## Atalhos padrão
 
@@ -57,7 +58,8 @@ Todos mudam em **Configurações > Atalhos do teclado**.
 - Só Windows 10/11. O overlay não aparece em jogos em **tela cheia exclusiva**; use modo janela ou janela sem bordas.
 - O Windows não informa o link do vídeo; o MUppi o descobre buscando pelo título e conferindo canal e duração. Pode falhar.
 - A identificação de música/vídeo e de gênero é uma estimativa. A correção manual sempre vence.
-- Músicas sem letra sincronizada podem usar uma sincronia **estimada** (marcada no overlay).
+- Na dúvida, o MUppi prefere **não mostrar letra** a mostrar a errada. Letras com sincronia **estimada** só aparecem no overlay se você ligar essa opção.
+- O visualizador no modo real também reage a sons do jogo, porque capta o som geral do PC.
 
 ## Para desenvolvedores
 
@@ -65,18 +67,19 @@ Todos mudam em **Configurações > Atalhos do teclado**.
 python -m pip install -r requirements.txt
 python run_muppi.py                 # roda direto do código
 python tests/test_backend.py        # testes do backend (rodam em qualquer SO, com stubs do que é só do Windows)
+python tests/test_letras.py         # testes da busca e da tradução de letras
 ```
 
 Estrutura: `muppi/` (backend: rastreador, banco, API local, letras, IA, overlay Tkinter), `muppi/ui/index.html` (interface, servida em `127.0.0.1` com token), `installer/muppi.iss` (Inno Setup), `.github/workflows/release.yml`.
 
 ### Publicar uma versão
 
-1. Troque `SEU NOME AQUI` no `LICENSE` e o link no `UA_APP` de `muppi/lyrics.py` pelo endereço do seu repositório.
-2. `git tag v1.0.0 && git push --tags`.
-3. O GitHub Actions gera o `MUppi.exe`, monta o instalador e anexa o `MUppi-Setup-1.0.0.exe` à release.
+1. Confira o `LICENSE` e o link do repositório no `UA_APP` de `muppi/lyrics.py`.
+2. `git tag v1.0.1 && git push --tags`.
+3. O GitHub Actions gera o `MUppi.exe`, monta o instalador e anexa o `MUppi-Setup-1.0.1.exe` à release.
 
 ## Créditos
 
-Este projeto foi criado em *vibe coding* com a ajuda do **Claude**, assistente de IA da **Anthropic**. O código foi gerado e revisado em conversa, e testado com testes automatizados, mas o overlay, os atalhos e o instalador dependem do Windows e merecem teste real. Contribuições e relatos de bugs são bem-vindos.
+Criado por **Filippe Oliveira** com a ajuda do **Claude**, assistente de IA da **Anthropic**, em modo *vibe coding*. O código foi gerado e revisado em conversa, e testado com testes automatizados, mas o overlay, os atalhos e o instalador dependem do Windows e merecem teste real. Contribuições e relatos de bugs são bem-vindos.
 
 Licença: [MIT](LICENSE).

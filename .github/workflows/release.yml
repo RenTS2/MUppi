@@ -25,13 +25,16 @@ jobs:
         run: python -m pip install -r requirements.txt pyinstaller
 
       - name: Testes do backend
-        run: python tests/test_backend.py
+        run: |
+          python tests/test_backend.py
+          python tests/test_letras.py
 
       - name: Gerar MUppi.exe
         run: >
           pyinstaller --noconsole --onefile --name MUppi --icon assets/muppi.ico
           --add-data "muppi/ui;muppi/ui" --add-data "assets;assets"
           --collect-submodules winrt --collect-submodules youtube_transcript_api
+          --collect-all soundcard --hidden-import _cffi_backend
           run_muppi.py
 
       - name: Definir versão

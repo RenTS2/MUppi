@@ -18,7 +18,7 @@ except Exception:
     _stub("tkinter"); import PIL; PIL.ImageTk = _stub("PIL.ImageTk", PhotoImage=lambda im: im)
 
 from http.server import ThreadingHTTPServer
-from muppi import ai, categorias, hotkeys, insights, lyrics, overlay, queries, rotas_extra, server  # noqa
+from muppi import ai, categorias, hotkeys, insights, lyrics, overlay, queries, rotas_extra, server, visualizer  # noqa
 from muppi.classify import classificar
 from muppi.db import Ajustes, Banco
 from muppi.tracker import Rastreador
@@ -199,9 +199,9 @@ api("faixa/excluir", {"id": rock[2]}); ok(b.um("SELECT 1 x FROM faixas WHERE id=
                                          and b.um("SELECT 1 x FROM playlist_faixas WHERE faixa_id=?", (rock[2],)) is None, "apagar música remove histórico e playlists (cascata)")
 
 # karaokê
-lyrics.obter_sync = lambda t, a, d, yt, q: {"linhas": [(1.0, "Olá"), (3.0, "Mundo")], "traducao": ["Hello", "World"], "tipo": "sync", "fonte": "teste"}
+lyrics.obter_sync = lambda t, a, d, yt, q, **k: {"linhas": [(1.0, "Olá"), (3.0, "Mundo")], "traducao": ["Hello", "World"], "tipo": "sync", "fonte": "teste"}
 s, lt = api(f"faixa/{pop[1]}/letra"); ok(s == 200 and lt["linhas"][1] == [3.0, "Mundo"] and lt["traducao"][0] == "Hello", "API do karaokê devolve letra + tradução")
-rotas_extra.lyrics.obter_sync = lambda *a: None; ok(api(f"faixa/{pop[1]}/letra")[1] == {"linhas": []}, "sem letra: resposta vazia amigável")
+rotas_extra.lyrics.obter_sync = lambda *a, **k: None; ok(api(f"faixa/{pop[1]}/letra")[1] == {"linhas": []}, "sem letra: resposta vazia amigável")
 
 # insights / sugestões via API
 ok(api("insights")[0] == 200 and api("sugestoes")[0] == 200 and api("generos?periodo=tudo")[0] == 200, "rotas de insights, sugestões e gêneros")
@@ -212,6 +212,37 @@ ai.claude_json = lambda *a, **k: [{"nome": "Treino pesado", "descricao": "x", "f
 s, sc = api("sugestoes/claude", {}); ok(s == 200 and len(sc) == 1 and 99999 not in sc[0]["faixas"] and sc[0]["origem"] == "ia", "sugestões do Claude: ids inventados e listas curtas são descartados")
 aj.set("claude_chave", ""); ok(api("sugestoes/claude", {})[0] == 400, "sem chave: pede para cadastrar nas Configurações")
 ok(api("ia/estado")[0] == 200 and api("ia/analisar", {})[0] == 200 and api("sobre")[1]["versao"], "estado da IA, análise da biblioteca e 'sobre'")
+
+# versão, créditos e novos ajustes (1.0.1)
+s, so = api("sobre"); ok(so["versao"] == "1.0.1" and "Filippe Oliveira" in so["creditos"] and "Claude" in so["creditos"] and "vibe coding" in so["creditos"], "Sobre: versão 1.0.1 e crédito a Filippe Oliveira com o Claude")
+c = api("config", {"overlay_viz": False, "overlay_viz_modo": "simulado", "overlay_viz_cor": "verde", "overlay_letra_estimada": True, "ia_traducao": False})[1]
+ok(c["overlay_viz"] is False and c["overlay_viz_modo"] == "simulado" and c["overlay_viz_cor"] == "verde" and c["overlay_letra_estimada"] is True and c["ia_traducao"] is False, "ajustes do visualizador, letras estimadas e tradução por IA")
+ok(api("config", {"overlay_viz_modo": "x"})[0] == 400 and api("config", {"overlay_viz_cor": "vermelho"})[0] == 400, "valores inválidos do visualizador recusados")
+ok("viz_estado" in c and "erro" in c["viz_estado"], "estado do visualizador disponível para a tela de configurações")
+ok(aj.get("overlay_letra_estimada") is True and Ajustes(b).get("overlay_viz_cor") == "verde", "novos ajustes persistem")
+api("config", {"overlay_letra_estimada": False})
+
+# correção manual de letras (rotas)
+lyrics.PASTA_CACHE = os.path.join(pasta, "letras_api")
+cap = {}
+lyrics.candidatas_para_ui = lambda t, a, d, yt: [{"id": 5, "titulo": "X", "artista": "Y", "duracao": 100, "sincronizada": True, "pontos": 90, "atual": False}]
+s, cd = api(f"faixa/{pop[1]}/letras/candidatas"); ok(s == 200 and cd[0]["id"] == 5, "lista de letras alternativas")
+def fake_escolher(t, a, d, i, quer_trad=True): cap["escolhida"] = (t, i); return {}
+lyrics.escolher_letra = fake_escolher
+while not fila_cmd.empty(): fila_cmd.get()
+ok(api(f"faixa/{pop[1]}/letras/escolher", {"lrclib_id": 5})[0] == 200 and cap["escolhida"][1] == 5 and fila_cmd.get(timeout=1) == "recarregar_letra", "escolher outra letra recarrega o overlay")
+lyrics.escolher_letra = lambda *a, **k: (_ for _ in ()).throw(ValueError("Esse resultado é instrumental."))
+s, er = api(f"faixa/{pop[1]}/letras/escolher", {"lrclib_id": 5}); ok(s == 400 and "instrumental" in er["erro"], "erro de escolha vira mensagem amigável")
+ok(api(f"faixa/{pop[1]}/letras/escolher", {})[0] == 400, "escolha sem id é recusada")
+lyrics.marcar_sem_letra = lambda t, a: cap.setdefault("sem", (t, a))
+while not fila_cmd.empty(): fila_cmd.get()
+ok(api(f"faixa/{pop[1]}/letras/sem", {})[0] == 200 and "sem" in cap and fila_cmd.get(timeout=1) == "recarregar_letra", "marcar 'esta música não tem letra'")
+lyrics.limpar_cache = lambda manter_manuais=True: 7 if manter_manuais else 9
+ok(api("letras/limpar", {})[1]["removidas"] == 7 and api("letras/limpar", {"manter_manuais": False})[1]["removidas"] == 9, "limpar o cache de letras (com ou sem as escolhas manuais)")
+rotas_extra.lyrics.obter_sync = lambda *a, **k: {"linhas": [(1.0, "A")], "traducao": ["B"], "tipo": "sync", "fonte": "LRCLIB", "origem": {"id": 3, "titulo": "T", "artista": "Ar", "duracao": 100, "pontos": 99}, "confianca": "alta", "fonte_traducao": "Google Tradutor (automática)"}
+s, lt = api(f"faixa/{pop[1]}/letra"); ok(lt["origem"]["id"] == 3 and lt["confianca"] == "alta" and lt["fonte_traducao"].startswith("Google"), "karaokê recebe a origem da letra, a confiança e a fonte da tradução")
+while not fila_cmd.empty(): fila_cmd.get()
+api(f"faixa/{pop[1]}/letra?refazer=1"); ok(fila_cmd.get(timeout=1) == "recarregar_letra", "'buscar de novo' também atualiza o overlay")
 
 # segurança
 ok(api("config", token="x")[0] == 403, "token errado bloqueado")

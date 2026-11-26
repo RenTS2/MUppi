@@ -37,9 +37,15 @@ class FakeAtalhos:
     def recarregar(s): pass
 ras = Rastreador(b, pasta + "/capas")
 ras._snap = {"ativo": True, "titulo": "Rock Song 0", "artista": "Banda 0", "tocando": True, "pos": 42.0, "dur": 200.0, "ts": time.time(), "faixa_id": ids[0], "tipo": "musica", "capa": f"{ids[0]}.jpg"}
-rotas_extra.lyrics.obter_sync = lambda *a: {"linhas": [(float(i * 10), f"Linha {i} da letra") for i in range(12)], "traducao": [f"Verso {i}" for i in range(12)], "tipo": "sync", "fonte": "teste"}
+rotas_extra.lyrics.obter_sync = lambda *a, **k: {"linhas": [(float(i * 10), f"Linha {i} da letra") for i in range(12)], "traducao": [f"Verso {i}" for i in range(12)], "tipo": "sync", "fonte": "LRCLIB",
+    "origem": {"id": 7, "titulo": "Rock Song 0", "artista": "Banda 0", "duracao": 200, "pontos": 106}, "confianca": "alta", "fonte_traducao": "Google Tradutor (automática)"}
+rotas_extra.lyrics.candidatas_para_ui = lambda *a, **k: [{"id": 7, "titulo": "Rock Song 0", "artista": "Banda 0", "album": "Disco", "duracao": 200, "sincronizada": True, "pontos": 106, "atual": True},
+    {"id": 8, "titulo": "Rock Song 0 (Live)", "artista": "Banda 0", "album": "", "duracao": 230, "sincronizada": False, "pontos": 52, "atual": False}]
+class FakeAnalisador:
+    estado = {"ok": False, "erro": "Captura de áudio indisponível (ImportError).", "dispositivo": ""}
 server.CTX.banco, server.CTX.rastreador, server.CTX.fila, server.CTX.cmd = b, ras, queue.Queue(), queue.Queue()
 server.CTX.ajustes, server.CTX.enriq, server.CTX.atalhos, server.CTX.pasta, server.CTX.token = aj, ai.Enriquecedor(b, aj), FakeAtalhos(), pasta, "tok"
+server.CTX.analisador = FakeAnalisador()
 aj.set("claude_chave", "sk-segredo-123")
 srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler); srv.daemon_threads = True
 server.CTX.porta = srv.server_address[1]
